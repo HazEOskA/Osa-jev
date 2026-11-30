@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "build": "npm test && next typegen && tsc --noEmit && next build",
+    "build": "npm test && node scripts/jeff-live-e2e.cjs && next typegen && tsc --noEmit && next build",
     "dev": "next dev",
     "lint": "eslint .",
     "start": "next start",

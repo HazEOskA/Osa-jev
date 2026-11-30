@@ -54,3 +54,52 @@ test("Auto uses Jeverson to prioritize analysis and falls back before streaming"
     });
   }
 });
+
+test("Auto skips OpenRouter after Jeverson HTTP 401 and uses independent NVIDIA", async () => {
+  const savedFetch = global.fetch;
+  const keys = ["JEFF_CHAT_ACCESS_TOKEN","OPENROUTER_API_KEY","NVIDIA_API_KEY","EXPLABS_API_KEY","EXPLABS_MODEL"];
+  const saved = keys.map(k=>process.env[k]);
+  const calls = [];
+  try {
+    for(const k of keys.slice(0,3)) process.env[k]="test-only-key-123456";
+    delete process.env.EXPLABS_API_KEY;
+    delete process.env.EXPLABS_MODEL;
+    global.fetch=async (url,options)=>{
+      const u=new URL(url); calls.push(u.hostname+u.pathname);
+      if(u.pathname==="/api/alpha/decisions")return new Response(null,{status:401});
+      assert.equal(u.hostname,"integrate.api.nvidia.com");
+      return new Response('data: {"choices":[{"delta":{"content":"TEST"}}]}\n\ndata: {"usage":{"total_tokens":12}}\n\ndata: [DONE]\n\n',{headers:{"content-type":"text/event-stream"}});
+    };
+    const r=await POST(new Request("https://test.invalid/api/glm-chat",{method:"POST",headers:{Authorization:"Bearer "+process.env.JEFF_CHAT_ACCESS_TOKEN},body:JSON.stringify({selection:"auto",messages:[{role:"user",content:"Test."}]})}));
+    assert.equal(r.status,200);assert.equal(r.headers.get("X-OSA-Provider"),"nvidia");
+    assert.equal(r.headers.get("X-OSA-Routing"),"fallback");
+    assert.match(await r.text(),/TEST/);
+    assert.deepEqual(calls,["openrouter.ai/api/alpha/decisions","integrate.api.nvidia.com/v1/chat/completions"]);
+  }finally{global.fetch=savedFetch;keys.forEach((k,i)=>saved[i]===undefined?delete process.env[k]:process.env[k]=saved[i]);}
+});
+test("Auto skips rejected completion provider and selects configured standard third provider", async()=>{
+  const savedFetch=global.fetch;
+  const keys=["JEFF_CHAT_ACCESS_TOKEN","OPENROUTER_API_KEY","NVIDIA_API_KEY","EXPLABS_API_KEY","EXPLABS_MODEL"];
+  const saved=keys.map(k=>process.env[k]);const calls=[];
+  try {
+    for(const k of keys.slice(0,4))process.env[k]="test-only-key-123456";
+    process.env.EXPLABS_MODEL="standard/test";
+    global.fetch=async(url,options)=>{
+      const u=new URL(url);calls.push(u.hostname+u.pathname);
+      if(u.pathname==="/api/alpha/decisions")return Response.json({answers:{workflow:{choice:"general_advice"}}});
+      if(u.hostname==="openrouter.ai")return new Response(null,{status:401});
+      if(u.hostname==="integrate.api.nvidia.com")throw new TypeError("mock network failure");
+      assert.equal(u.hostname,"api.experientiallabs.ai");assert.equal(JSON.parse(options.body).model,"standard/test");
+      return new Response('data: {"choices":[{"delta":{"content":"TEST"}}]}\n\ndata: [DONE]\n\n',{headers:{"content-type":"text/event-stream"}});
+    };
+    const r=await POST(new Request("https://test.invalid/api/glm-chat",{method:"POST",headers:{Authorization:"Bearer "+process.env.JEFF_CHAT_ACCESS_TOKEN},body:JSON.stringify({selection:"auto",messages:[{role:"user",content:"Test."}]})}));
+    assert.equal(r.status,200);assert.equal(r.headers.get("X-OSA-Provider"),"explabs");assert.match(await r.text(),/TEST/);
+    assert.deepEqual(calls,["openrouter.ai/api/alpha/decisions","openrouter.ai/api/v1/chat/completions","integrate.api.nvidia.com/v1/chat/completions","api.experientiallabs.ai/v1/chat/completions"]);
+  }finally{global.fetch=savedFetch;keys.forEach((k,i)=>saved[i]===undefined?delete process.env[k]:process.env[k]=saved[i]);}
+});
+test("Auto routing honors catalog model validation",()=>{
+ const {chooseModels}=require("../lib/jeff-routing.cjs");
+ assert.equal(chooseModels("general_advice",{EXPLABS_API_KEY:"fake"}).length,0);
+ assert.equal(chooseModels("general_advice",{EXPLABS_API_KEY:"fake",EXPLABS_MODEL:"standard/test"})[0].provider,"explabs");
+ assert.equal(chooseModels("general_advice",{EXPLABS_API_KEY:"fake",EXPLABS_MODEL:"test-uncensored"}).length,0);
+});

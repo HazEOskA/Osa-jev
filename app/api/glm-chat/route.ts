@@ -10,7 +10,7 @@ const core = require("../../../lib/glm-chat-core.cjs") as {
 type Completion = { model: string; max_tokens: number; messages: { role: string; content: string }[] }
 type Candidate = { provider: string; model: string; config: { base: string }; key?: string }
 
-const { jevRoute } = require("../../../lib/cockpit-runtime.cjs")
+const { jevRoute, fallbackWorkflow } = require("../../../lib/cockpit-runtime.cjs")
 const { chooseModels, estimateInput, canFallback } = require("../../../lib/jeff-routing.cjs")
 const catalog = require("../../../lib/model-catalog.cjs")
 
@@ -57,21 +57,31 @@ export async function POST(request: NextRequest) {
   }
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(80_000)])
   let routeSource = "manual"
+  const blockedProviders = new Set<string>()
   if (automatic) {
     const message = completion.messages.at(-1)!.content
     const route = await jevRoute(message, "chat", "OSA", [], signal)
-      .catch(() => ({ workflow: "general_advice", source: "fallback" }))
+      .catch((err: { status?: number; name?: string }) => {
+        const status = Number.isInteger(err?.status) ? err.status : undefined
+        if (status === 401) blockedProviders.add("openrouter")
+        console.warn("jeff_route_failed", { provider: "openrouter", status, kind: err?.name === "AbortError" || err?.name === "TimeoutError" ? "timeout" : "upstream" })
+        return { workflow: fallbackWorkflow(message), source: "fallback" }
+      })
     routeSource = route.source
-    candidates = chooseModels(route.workflow)
+    candidates = chooseModels(route.workflow).filter((candidate: Candidate) => !blockedProviders.has(candidate.provider))
+    if (!candidates.length && blockedProviders.size) {
+      return Response.json({ error: "Dostawca odrzucił klucz API. Brak alternatywnego dostawcy." }, { status: 502, headers })
+    }
   }
   if (!candidates.some(candidate => candidate.key)) {
     return Response.json({ error: "Brak klucza API wybranego dostawcy na serwerze." }, { status: 503, headers })
   }
   for (const [index, candidate] of candidates.entries()) {
-    const hasNext = index + 1 < candidates.length
+    if (blockedProviders.has(candidate.provider)) continue
+    const hasAlternative = () => candidates.slice(index + 1).some(next => !blockedProviders.has(next.provider))
     try {
       const attempt = new AbortController()
-      const timer = hasNext ? setTimeout(() => attempt.abort(), 16_000) : undefined
+      const timer = setTimeout(() => attempt.abort(), 16_000)
       const upstream = await fetch(candidate.config.base + "/chat/completions", {
         method: "POST",
         headers: {
@@ -82,14 +92,15 @@ export async function POST(request: NextRequest) {
         body: JSON.stringify({
           ...completion,
           model: candidate.model,
-          ...(candidate.provider === "openrouter" ? { stream_options: { include_usage: true } } : {}),
+          ...(["openrouter", "nvidia"].includes(candidate.provider) ? { stream_options: { include_usage: true } } : {}),
         }),
         signal: AbortSignal.any([signal, attempt.signal]),
         cache: "no-store",
       }).finally(() => clearTimeout(timer))
       if (!upstream.ok) {
         console.warn("jeff_upstream_rejected", { provider: candidate.provider, model: candidate.model, status: upstream.status })
-        if (hasNext && canFallback(upstream.status)) {
+        if (upstream.status === 401) blockedProviders.add(candidate.provider)
+        if (hasAlternative() && canFallback(upstream.status)) {
           await upstream.body?.cancel().catch(() => {})
           continue
         }
@@ -107,7 +118,8 @@ export async function POST(request: NextRequest) {
       }
       if (!upstream.body || !upstream.headers.get("content-type")?.includes("text/event-stream")) {
         await upstream.body?.cancel().catch(() => {})
-        if (hasNext) continue
+        console.warn("jeff_invalid_stream", { provider: candidate.provider, model: candidate.model })
+        if (hasAlternative()) continue
         return Response.json({ error: "Dostawca nie zwrócił strumienia SSE." }, { status: 502, headers })
       }
       return new Response(upstream.body, {
@@ -123,8 +135,9 @@ export async function POST(request: NextRequest) {
         },
       })
     } catch (err) {
-      if (hasNext && !signal.aborted) continue
       const timedOut = err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")
+      console.warn("jeff_upstream_connection_failed", { provider: candidate.provider, model: candidate.model, kind: timedOut ? "timeout" : "connection" })
+      if (hasAlternative() && !signal.aborted) continue
       return Response.json({ error: timedOut ? "Połączenie zostało przerwane lub przekroczono czas." : "Błąd połączenia z dostawcą modelu." }, { status: timedOut ? 504 : 502, headers })
     }
   }
