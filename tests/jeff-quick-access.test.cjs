@@ -45,7 +45,7 @@ test("GLM relies on cookie access and never submits token per message",()=>{
   assert.match(adapter,/credentials:'same-origin'/);
   assert.doesNotMatch(adapter,/glmAccessToken|Authorization.*Bearer/);
   assert.doesNotMatch(hook+prefs,/glmAccessToken/);
-  assert.match(prefs,/modelId:'glm'/);
+  assert.match(prefs,/modelId:'auto'/);
   assert.match(db,/indexedDB\.open\(DATABASE,VERSION\)/);
   assert.doesNotMatch(db,/localStorage|token|secret/i);
 });

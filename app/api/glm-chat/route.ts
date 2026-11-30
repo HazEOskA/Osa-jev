@@ -4,9 +4,14 @@ const jeffSession = require("../../../lib/jeff-session.cjs") as {COOKIE:string;v
 const core = require("../../../lib/glm-chat-core.cjs") as {
   MODEL: string
   checkAccess: (header: string | null, secret: string | undefined) => boolean
-  makeCompletion: (payload: unknown, env?: NodeJS.ProcessEnv) => unknown
+  makeCompletion: (payload: unknown, env?: NodeJS.ProcessEnv) => Completion
 }
 
+type Completion = { model: string; max_tokens: number; messages: { role: string; content: string }[] }
+type Candidate = { provider: string; model: string; config: { base: string }; key?: string }
+
+const { jevRoute } = require("../../../lib/cockpit-runtime.cjs")
+const { chooseModels, estimateInput, canFallback } = require("../../../lib/jeff-routing.cjs")
 const catalog = require("../../../lib/model-catalog.cjs")
 
 export const runtime = "nodejs"
@@ -28,69 +33,100 @@ export async function POST(request: NextRequest) {
   if (!bearer && !cookieSession) {
     return Response.json({ error: "Odmowa dostępu do czatu." }, { status: 401, headers })
   }
-  let apiKey = process.env.EXPLABS_API_KEY
-  let endpoint = "https://api.experientiallabs.ai/v1/chat/completions"
   if (Number(request.headers.get("content-length") || 0) > 300_000) {
     return Response.json({ error: "Żądanie jest zbyt duże." }, { status: 413, headers })
   }
-  let completion: unknown
+  let completion: Completion
+  let automatic: boolean
+  let candidates: Candidate[]
   try {
     const raw = await request.text()
     if (raw.length > 300_000) return Response.json({ error: "Żądanie jest zbyt duże." }, { status: 413, headers })
     const payload = JSON.parse(raw)
-    if (payload?.selection !== undefined) {
-      const chosen = catalog.selection(payload.selection)
-      apiKey = chosen.key
-      endpoint = chosen.config.base + "/chat/completions"
-      completion = core.makeCompletion(payload, {...process.env, EXPLABS_MODEL: chosen.model})
-    } else {
-      completion = core.makeCompletion(payload)
-    }
-    if (!apiKey) return Response.json({error:"Brak klucza API wybranego dostawcy na serwerze."},{status:503,headers})
+    automatic = payload?.selection === "auto"
+    completion = core.makeCompletion(payload)
+    candidates = automatic ? [] : payload?.selection !== undefined ? [catalog.selection(payload.selection)] : [{
+      provider: "explabs", model: completion.model, config: catalog.providers.explabs, key: process.env.EXPLABS_API_KEY,
+    }]
   } catch (err) {
     return Response.json({ error: err instanceof Error && err instanceof SyntaxError ? "Nieprawidłowy JSON." : err instanceof Error ? err.message : "Błędne dane." }, { status: 400, headers })
   }
-  try {
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(80_000)])
-    const upstream = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-      },
-      body: JSON.stringify(completion),
-      signal,
-      cache: "no-store",
-    })
-    if (!upstream.ok) {
-      const messages: Record<number, string> = {
-        400: "Dostawca odrzucił parametry zapytania.",
-        401: "Dostawca odrzucił klucz API.",
-        402: "Brak środków lub wymagane potwierdzenie płatności u dostawcy.",
-        403: "Model niedostępny dla tego konta.",
-        404: "Model nie został znaleziony. Sprawdź EXPLABS_MODEL.",
-        429: "Limit zapytań lub środków u dostawcy został osiągnięty.",
-      }
-      await upstream.body?.cancel().catch(() => {})
-      return Response.json({ error: messages[upstream.status] || `Błąd dostawcy (HTTP ${upstream.status}).` }, { status: upstream.status === 429 ? 429 : 502, headers })
-    }
-    if (!upstream.body || !upstream.headers.get("content-type")?.includes("text/event-stream")) {
-      await upstream.body?.cancel().catch(() => {})
-      return Response.json({ error: "Dostawca nie zwrócił strumienia SSE." }, { status: 502, headers })
-    }
-    return new Response(upstream.body, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
-        "X-Content-Type-Options": "nosniff",
-      },
-    })
-  } catch (err) {
-    const timedOut = err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")
-    return Response.json({ error: timedOut ? "Połączenie zostało przerwane lub przekroczono czas." : "Błąd połączenia z dostawcą modelu." }, { status: timedOut ? 504 : 502, headers })
+  const estimatedInput = estimateInput(completion.messages)
+  if (estimatedInput + completion.max_tokens > 16_384) {
+    return Response.json({ error: "Szacowany koszt historii i odpowiedzi przekracza budżet 16 384 tokenów. Skróć historię rozmowy." }, { status: 413, headers })
   }
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(80_000)])
+  let routeSource = "manual"
+  if (automatic) {
+    const message = completion.messages.at(-1)!.content
+    const route = await jevRoute(message, "chat", "OSA", [], signal)
+      .catch(() => ({ workflow: "general_advice", source: "fallback" }))
+    routeSource = route.source
+    candidates = chooseModels(route.workflow)
+  }
+  if (!candidates.some(candidate => candidate.key)) {
+    return Response.json({ error: "Brak klucza API wybranego dostawcy na serwerze." }, { status: 503, headers })
+  }
+  for (const [index, candidate] of candidates.entries()) {
+    const hasNext = index + 1 < candidates.length
+    try {
+      const attempt = new AbortController()
+      const timer = hasNext ? setTimeout(() => attempt.abort(), 28_000) : undefined
+      const upstream = await fetch(candidate.config.base + "/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${candidate.key}`,
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify({
+          ...completion,
+          model: candidate.model,
+          ...(candidate.provider === "openrouter" ? { stream_options: { include_usage: true } } : {}),
+        }),
+        signal: AbortSignal.any([signal, attempt.signal]),
+        cache: "no-store",
+      }).finally(() => clearTimeout(timer))
+      if (!upstream.ok) {
+        if (hasNext && canFallback(upstream.status)) {
+          await upstream.body?.cancel().catch(() => {})
+          continue
+        }
+        const messages: Record<number, string> = {
+          400: "Dostawca odrzucił parametry zapytania.",
+          401: "Dostawca odrzucił klucz API.",
+          402: "Brak środków lub wymagane potwierdzenie płatności u dostawcy.",
+          403: "Model niedostępny dla tego konta.",
+          404: "Model nie został znaleziony. Sprawdź EXPLABS_MODEL.",
+          429: "Limit zapytań lub środków u dostawcy został osiągnięty.",
+        }
+        await upstream.body?.cancel().catch(() => {})
+        return Response.json({ error: messages[upstream.status] || `Błąd dostawcy (HTTP ${upstream.status}).` }, { status: upstream.status === 429 ? 429 : 502, headers })
+      }
+      if (!upstream.body || !upstream.headers.get("content-type")?.includes("text/event-stream")) {
+        await upstream.body?.cancel().catch(() => {})
+        if (hasNext) continue
+        return Response.json({ error: "Dostawca nie zwrócił strumienia SSE." }, { status: 502, headers })
+      }
+      return new Response(upstream.body, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Content-Type-Options": "nosniff",
+          "X-OSA-Model": candidate.model,
+          "X-OSA-Provider": candidate.provider,
+          "X-OSA-Routing": routeSource,
+          "X-OSA-Fallback": String(index > 0),
+        },
+      })
+    } catch (err) {
+      if (hasNext && !signal.aborted) continue
+      const timedOut = err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")
+      return Response.json({ error: timedOut ? "Połączenie zostało przerwane lub przekroczono czas." : "Błąd połączenia z dostawcą modelu." }, { status: timedOut ? 504 : 502, headers })
+    }
+  }
+  return Response.json({ error: "Brak dostępnego modelu." }, { status: 503, headers })
 }
 
 export async function GET() {

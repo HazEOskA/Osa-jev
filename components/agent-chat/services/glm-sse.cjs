@@ -1,5 +1,6 @@
 "use strict";
-async function* readGlmSse(body, signal) {
+/** @param {(event: any) => void} [onMetadata] */
+async function* readGlmSse(body, signal, onMetadata = () => {}) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
@@ -20,6 +21,7 @@ async function* readGlmSse(body, signal) {
         let event;
         try { event = JSON.parse(data); } catch { throw new Error("Nieprawidłowy format zdarzenia SSE"); }
         if (event.error) throw new Error("Błąd dostawcy GLM w strumieniu SSE");
+        onMetadata(event);
         const content = event.choices?.[0]?.delta?.content;
         if (typeof content === "string" && content.length) yield content;
       }
