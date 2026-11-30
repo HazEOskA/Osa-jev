@@ -1,6 +1,9 @@
 "use strict";
-// Opt-in build gate: no calls during ordinary development/builds.
-if (process.env.OSA_JEV_LIVE_CHECK !== "1") process.exit(0);
+// Production builds must prove live inference. Ordinary local/preview builds stay offline.
+const forced = process.env.OSA_JEV_LIVE_CHECK === "1";
+const targetEnv = process.env.VERCEL_TARGET_ENV || process.env.VERCEL_ENV;
+const remoteBuild = process.env.VERCEL === "1" || process.env.CI === "true";
+if (!forced && (targetEnv === "preview" || targetEnv === "development" || (!remoteBuild && targetEnv !== "production"))) process.exit(0);
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
