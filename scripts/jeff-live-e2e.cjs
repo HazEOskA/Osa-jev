@@ -29,7 +29,7 @@ async function main() {
       throw Error("LIVE_E2E_HTTP_" + response.status);
     }
     const raw = await response.text();
-    let content = false, done = false, tokens = null;
+    let content = false, done = false, tokens = null, answer = "", receipt = null;
     for (const line of raw.split(/\r?\n/)) {
       if (!line.startsWith("data:")) continue;
       const data = line.slice(5).trim();
@@ -37,6 +37,8 @@ async function main() {
       try {
         const d = JSON.parse(data);
         if (d.error) throw Error("SSE_ERROR");
+        if (d.osa_receipt) receipt = d.osa_receipt;
+        const delta=d.choices?.[0]?.delta?.content; if(typeof delta==="string")answer+=delta;
         if (d.choices?.some(c => typeof c.delta?.content === "string" && c.delta.content.trim())) content = true;
         const u = d.usage;
         if (Number.isFinite(u?.total_tokens)) tokens = u.total_tokens;
@@ -44,6 +46,9 @@ async function main() {
       } catch (e) { if (e.message === "SSE_ERROR") throw e; }
     }
     if (!content || !done || !(tokens > 0)) throw Error("LIVE_E2E_SSE_CHECK_FAILED content=" + content + " done=" + done + " usage=" + (tokens > 0));
+    const digest = require("node:crypto").createHash("sha256").update(answer,"utf8").digest("hex");
+    if (!receipt || receipt.status !== "completed" || receipt.execution_id !== response.headers.get("X-OSA-Execution") || receipt.output_digest !== digest || receipt.apr_status !== "UNKNOWN" || !receipt.authority?.status || !receipt.steps?.length || receipt.components?.Runtime !== "completed") throw Error("LIVE_E2E_RECEIPT_CHECK_FAILED");
+    console.log("LIVE_EXECUTION_PANEL_PASS",JSON.stringify({execution_id:receipt.execution_id,steps:receipt.steps.length,authority:receipt.authority.status,route:receipt.route.source,integrity:true,apr:receipt.apr_status}));
     console.log("LIVE_E2E_PASS", JSON.stringify({ provider: response.headers.get("X-OSA-Provider"), model: response.headers.get("X-OSA-Model"), route: response.headers.get("X-OSA-Routing"), content, done, tokens }));
   } finally { fs.rmSync(target, { force: true }); }
 }

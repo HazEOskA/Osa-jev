@@ -17,7 +17,7 @@ export default function App(){
  const [sidebar,setSidebar]=useState(false),[desktopCollapsed,setDesktopCollapsed]=useState(false),[settings,setSettings]=useState(false);
  const [drafts,setDrafts]=useState<Record<string,string>>({}),[nearBottom,setNearBottom]=useState(true);
  const scrollRef=useRef<HTMLDivElement>(null),drawerRef=useRef<HTMLElement>(null),menuRef=useRef<HTMLButtonElement>(null);
- const onChange=useCallback((p:Partial<Preferences>)=>{if(p.modelId)try{localStorage.setItem('osa-jeff-model',p.modelId)}catch{};setPreferences(v=>({...v,...p,mode:'auto',showProof:false,monitoring:false}));},[]);
+ const onChange=useCallback((p:Partial<Preferences>)=>{if(p.modelId)try{localStorage.setItem('osa-jeff-model',p.modelId)}catch{};setPreferences(v=>({...v,...p,mode:'auto'}));},[]);
  useEffect(()=>{try{const saved=localStorage.getItem('osa-jeff-model');if(saved&&(saved==='auto'||saved==='glm'||saved.includes('|')))setPreferences(v=>({...v,modelId:saved}));}catch{}},[]);
  const draft=drafts[chat.activeId]??'';
  const setDraft=(s:string)=>setDrafts(ds=>({...ds,[chat.activeId]:s}));

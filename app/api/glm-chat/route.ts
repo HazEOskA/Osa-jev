@@ -10,9 +10,10 @@ const core = require("../../../lib/glm-chat-core.cjs") as {
 type Completion = { model: string; max_tokens: number; messages: { role: string; content: string }[] }
 type Candidate = { provider: string; model: string; config: { base: string }; key?: string }
 
-const { jevRoute, fallbackWorkflow } = require("../../../lib/cockpit-runtime.cjs")
+const { jevRoute, fallbackWorkflow, codeAuthority } = require("../../../lib/cockpit-runtime.cjs")
 const { chooseModels, estimateInput, canFallback } = require("../../../lib/jeff-routing.cjs")
 const catalog = require("../../../lib/model-catalog.cjs")
+const { createTrace, traceStream } = require("../../../lib/jeff-execution.cjs")
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -21,6 +22,7 @@ export const maxDuration = 90
 const headers = { "Cache-Control": "no-store" }
 
 export async function POST(request: NextRequest) {
+  const started = Date.now()
   const secret = process.env.JEFF_CHAT_ACCESS_TOKEN
   if (!secret || secret.length < 16) {
     return Response.json({ error: "Czat wyłączony: administrator musi skonfigurować JEFF_CHAT_ACCESS_TOKEN." }, { status: 503, headers })
@@ -56,28 +58,44 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Szacowany koszt historii i odpowiedzi przekracza budżet 16 384 tokenów. Skróć historię rozmowy." }, { status: 413, headers })
   }
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(80_000)])
+  const trace = createTrace(completion, started)
+  const message = completion.messages.at(-1)!.content
+  const gate = codeAuthority(message)
+  const fail = (error: string, status: number) => {
+    trace.components.Runtime = "failed"
+    trace.step("Żądanie nie zostało wykonane", "failed")
+    return Response.json({ error, osa_receipt: trace.snapshot("failed") }, { status, headers })
+  }
   let routeSource = "manual"
   const blockedProviders = new Set<string>()
   if (automatic) {
-    const message = completion.messages.at(-1)!.content
+    const routeStarted = Date.now()
     const route = await jevRoute(message, "chat", "OSA", [], signal)
       .catch((err: { status?: number; name?: string }) => {
         const status = Number.isInteger(err?.status) ? err.status : undefined
         if (status === 401) blockedProviders.add("openrouter")
+        trace.step("Jeverson · błąd routingu" + (status ? " HTTP " + status : ""), "failed", routeStarted)
         console.warn("jeff_route_failed", { provider: "openrouter", status, kind: err?.name === "AbortError" || err?.name === "TimeoutError" ? "timeout" : "upstream" })
         return { workflow: fallbackWorkflow(message), source: "fallback" }
       })
     routeSource = route.source
+    trace.setRoute({ source: route.source, workflow: route.workflow, decision_id: route.decision_id ?? null, model: route.model ?? null, confidence: route.confidence ?? null })
+    trace.step("Routing · " + route.source + " · " + route.workflow, "completed", routeStarted)
+    if (route.external_action_probability != null && route.external_action_probability >= 0.65) { gate.status = "REVIEW_REQUIRED"; gate.reason = "jev_external_side_effect" }
+    trace.setAuthority(gate)
+    trace.step("Authority Gate · " + gate.status + " · " + gate.reason, "completed")
     candidates = chooseModels(route.workflow).filter((candidate: Candidate) => !blockedProviders.has(candidate.provider))
     if (!candidates.length && blockedProviders.size) {
-      return Response.json({ error: "Dostawca odrzucił klucz API. Brak alternatywnego dostawcy." }, { status: 502, headers })
+      return fail("Dostawca odrzucił klucz API. Brak alternatywnego dostawcy.", 502)
     }
   }
+  if (!automatic) { trace.setRoute({ source: "manual", workflow: null }); trace.setAuthority(gate); trace.step("Authority Gate · " + gate.status + " · " + gate.reason, "completed") }
   if (!candidates.some(candidate => candidate.key)) {
-    return Response.json({ error: "Brak klucza API wybranego dostawcy na serwerze." }, { status: 503, headers })
+    return fail("Brak klucza API wybranego dostawcy na serwerze.", 503)
   }
   for (const [index, candidate] of candidates.entries()) {
     if (blockedProviders.has(candidate.provider)) continue
+    const attemptStarted = Date.now()
     const hasAlternative = () => candidates.slice(index + 1).some(next => !blockedProviders.has(next.provider))
     try {
       const attempt = new AbortController()
@@ -98,6 +116,7 @@ export async function POST(request: NextRequest) {
         cache: "no-store",
       }).finally(() => clearTimeout(timer))
       if (!upstream.ok) {
+        trace.step(candidate.provider + " / " + candidate.model + " · HTTP " + upstream.status, "failed", attemptStarted)
         console.warn("jeff_upstream_rejected", { provider: candidate.provider, model: candidate.model, status: upstream.status })
         if (upstream.status === 401) blockedProviders.add(candidate.provider)
         if (hasAlternative() && canFallback(upstream.status)) {
@@ -114,20 +133,23 @@ export async function POST(request: NextRequest) {
           429: "Limit zapytań lub środków u dostawcy został osiągnięty.",
         }
         await upstream.body?.cancel().catch(() => {})
-        return Response.json({ error: messages[upstream.status] || `Błąd dostawcy (HTTP ${upstream.status}).` }, { status: upstream.status === 429 ? 429 : 502, headers })
+        return fail(messages[upstream.status] || `Błąd dostawcy (HTTP ${upstream.status}).`, upstream.status === 429 ? 429 : 502)
       }
       if (!upstream.body || !upstream.headers.get("content-type")?.includes("text/event-stream")) {
         await upstream.body?.cancel().catch(() => {})
+        trace.step(candidate.provider + " / " + candidate.model + " · brak SSE", "failed", attemptStarted)
         console.warn("jeff_invalid_stream", { provider: candidate.provider, model: candidate.model })
         if (hasAlternative()) continue
-        return Response.json({ error: "Dostawca nie zwrócił strumienia SSE." }, { status: 502, headers })
+        return fail("Dostawca nie zwrócił strumienia SSE.", 502)
       }
-      return new Response(upstream.body, {
+      trace.step(candidate.provider + " / " + candidate.model + " · HTTP " + upstream.status, "completed", attemptStarted)
+      return new Response(traceStream(upstream.body, signal, trace, candidate.provider, candidate.model), {
         status: 200,
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache, no-transform",
           "X-Content-Type-Options": "nosniff",
+          "X-OSA-Execution": trace.id,
           "X-OSA-Model": candidate.model,
           "X-OSA-Provider": candidate.provider,
           "X-OSA-Routing": routeSource,
@@ -136,12 +158,13 @@ export async function POST(request: NextRequest) {
       })
     } catch (err) {
       const timedOut = err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")
+      trace.step(candidate.provider + " / " + candidate.model + " · " + (timedOut ? "timeout" : "błąd połączenia"), "failed", attemptStarted)
       console.warn("jeff_upstream_connection_failed", { provider: candidate.provider, model: candidate.model, kind: timedOut ? "timeout" : "connection" })
       if (hasAlternative() && !signal.aborted) continue
-      return Response.json({ error: timedOut ? "Połączenie zostało przerwane lub przekroczono czas." : "Błąd połączenia z dostawcą modelu." }, { status: timedOut ? 504 : 502, headers })
+      return fail(timedOut ? "Połączenie zostało przerwane lub przekroczono czas." : "Błąd połączenia z dostawcą modelu.", timedOut ? 504 : 502)
     }
   }
-  return Response.json({ error: "Brak dostępnego modelu." }, { status: 503, headers })
+  return fail("Brak dostępnego modelu.", 503)
 }
 
 export async function GET() {
