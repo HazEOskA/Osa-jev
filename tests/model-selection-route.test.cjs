@@ -30,7 +30,8 @@ test("Auto uses Jeverson to prioritize analysis and falls back before streaming"
         assert.equal(new URL(url).pathname, "/api/alpha/decisions");
         return Response.json({ answers: { workflow: { choice: "report" } } });
       }
-      if (calls.length === 2) return new Response(null, { status: 429 });
+      if (calls.length <= 3) return new Response(null, { status: 410 });
+      assert.equal(JSON.parse(options.body).model, "openai/gpt-oss-120b");
       assert.equal(JSON.parse(options.body).stream_options.include_usage, true);
       return new Response('data: {"usage":{"prompt_tokens":17,"completion_tokens":3}}\n\ndata: [DONE]\n\n', {
         headers: { "content-type": "text/event-stream" },
@@ -41,7 +42,7 @@ test("Auto uses Jeverson to prioritize analysis and falls back before streaming"
       headers: { Authorization: "Bearer " + process.env.JEFF_CHAT_ACCESS_TOKEN },
       body: JSON.stringify({ selection: "auto", messages: [{ role: "user", content: "Przygotuj raport." }] }),
     }));
-    assert.deepEqual(calls, ["openrouter.ai", "integrate.api.nvidia.com", "openrouter.ai"]);
+    assert.deepEqual(calls, ["openrouter.ai", "integrate.api.nvidia.com", "openrouter.ai", "openrouter.ai"]);
     assert.equal(response.headers.get("X-OSA-Routing"), "jev");
     assert.equal(response.headers.get("X-OSA-Fallback"), "true");
     assert.match(await response.text(), /"prompt_tokens":17/);

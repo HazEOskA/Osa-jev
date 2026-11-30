@@ -71,7 +71,7 @@ export async function POST(request: NextRequest) {
     const hasNext = index + 1 < candidates.length
     try {
       const attempt = new AbortController()
-      const timer = hasNext ? setTimeout(() => attempt.abort(), 28_000) : undefined
+      const timer = hasNext ? setTimeout(() => attempt.abort(), 16_000) : undefined
       const upstream = await fetch(candidate.config.base + "/chat/completions", {
         method: "POST",
         headers: {
@@ -88,6 +88,7 @@ export async function POST(request: NextRequest) {
         cache: "no-store",
       }).finally(() => clearTimeout(timer))
       if (!upstream.ok) {
+        console.warn("jeff_upstream_rejected", { provider: candidate.provider, model: candidate.model, status: upstream.status })
         if (hasNext && canFallback(upstream.status)) {
           await upstream.body?.cancel().catch(() => {})
           continue
@@ -98,6 +99,7 @@ export async function POST(request: NextRequest) {
           402: "Brak środków lub wymagane potwierdzenie płatności u dostawcy.",
           403: "Model niedostępny dla tego konta.",
           404: "Model nie został znaleziony. Sprawdź EXPLABS_MODEL.",
+          410: `Dostawca ${candidate.provider} wycofał model ${candidate.model} lub jego endpoint.`,
           429: "Limit zapytań lub środków u dostawcy został osiągnięty.",
         }
         await upstream.body?.cancel().catch(() => {})
