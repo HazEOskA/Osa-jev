@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server"
 const jeffSession = require("../../../lib/jeff-session.cjs") as {COOKIE:string;verifySession:(session:string|undefined,secret:string|undefined)=>boolean;sameOrigin:(request:Request)=>boolean}
 
+const { verifyKillerChaos } = require("../../../lib/killer-chaos-oidc.cjs") as {verifyKillerChaos:(header:string|null)=>Promise<boolean>}
+
 const core = require("../../../lib/glm-chat-core.cjs") as {
   MODEL: string
   checkAccess: (header: string | null, secret: string | undefined) => boolean
@@ -32,7 +34,8 @@ export async function POST(request: NextRequest) {
     .find(v => v.startsWith(jeffSession.COOKIE + "="))
   const cookie = found ? found.slice(jeffSession.COOKIE.length + 1) : undefined
   const cookieSession = jeffSession.verifySession(cookie, secret) && jeffSession.sameOrigin(request)
-  if (!bearer && !cookieSession) {
+  const service = !bearer && !cookieSession && await verifyKillerChaos(request.headers.get("authorization"))
+  if (!bearer && !cookieSession && !service) {
     return Response.json({ error: "Odmowa dostępu do czatu." }, { status: 401, headers })
   }
   if (Number(request.headers.get("content-length") || 0) > 300_000) {
@@ -167,6 +170,10 @@ export async function POST(request: NextRequest) {
   return fail("Brak dostępnego modelu.", 503)
 }
 
-export async function GET() {
+export async function GET(request?: NextRequest) {
+  if (request?.headers.get("authorization")) {
+    const authenticated = await verifyKillerChaos(request.headers.get("authorization"))
+    return Response.json({ok:authenticated,serviceAuthenticated:authenticated}, {status:authenticated?200:401,headers})
+  }
   return Response.json({ ok: true, configured: Boolean(process.env.EXPLABS_API_KEY && process.env.JEFF_CHAT_ACCESS_TOKEN), model: process.env.EXPLABS_MODEL || core.MODEL }, { headers })
 }
