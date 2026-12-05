@@ -1,22 +1,34 @@
-# Osa-jev — Agent Console (Figma 1:1)
+<p align="center">
+  <img src="./docs/assets/osa-neon-city.svg" alt="OSA: graffiti i opancerzona osa nad neonowym miastem" width="1200" />
+</p>
 
-## Struktura
+# OSA JEV — Agent Console
 
-- `app/(console)/` — layout i strona główna konsoli
-- `components/console/` — Sidebar, ChatPanel, WorkerPanel, PromptInput, StatusBadge
-- `lib/workers/` — eventBus, Hermes, JEV, Cline, typy
+**Prototyp konsoli do obserwowania czatu i cyklu życia zadań workerów.**
 
-## Integracja workerów
+Pokazuje, jak uporządkować komunikację z workerem: kolejka, start, wynik albo błąd, zamiast jednego nieczytelnego strumienia logów.
 
-1. Podmień mockowe implementacje w `lib/workers/*.ts` na realne połączenia (WebSocket / REST).
-2. Użyj `eventBus` do subskrypcji zdarzeń w UI.
-3. Dostosuj kolory w `styles/globals.css` do finalnej wersji z Figmy.
+## Co znajdziesz w tej wersji
 
-## Uruchomienie
+- Next.js z panelem czatu, polem poleceń i panelem workerów.
+- Magistrala zdarzeń definiuje stany pracy dla Hermes, JEV i Cline.
+- Implementacje workerów symulują przebieg; ich wyniki nie są wykonaniem zadań przez zewnętrzne runtime’y.
 
-```bash
-npm install
-npm run dev
-```
+## Pierwszy krok
 
-Otwórz `http://localhost:3000`.
+`npm ci`, następnie `npm run dev`. Zacznij od konsoli, a kontrakt stanów sprawdź w `eventBus.ts`. Build: `npm run build`.
+
+## Granice tego wydania
+
+Ten checkout nie potwierdza połączeń z rzeczywistymi workerami ani stanów usługi o podobnej nazwie.
+
+## Zajrzyj do kodu
+
+- [`components/console/WorkerPanel.tsx`](./components/console/WorkerPanel.tsx)
+- [`lib/workers/eventBus.ts`](./lib/workers/eventBus.ts)
+- [`lib/workers/jev.ts`](./lib/workers/jev.ts)
+- [`lib/workers/hermes.ts`](./lib/workers/hermes.ts)
+
+---
+
+**OsaTechGPT · Neon City** | [Portfolio](https://osatechgpt.dev)
