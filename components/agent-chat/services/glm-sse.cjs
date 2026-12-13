@@ -25,8 +25,8 @@ async function* readGlmSse(body, signal, onMetadata = () => {}) {
         const delta = event.choices?.[0]?.delta || {};
         const content = typeof delta.content === "string" ? delta.content : "";
         const reasoning = typeof delta.reasoning_content === "string" ? delta.reasoning_content : (typeof delta.reasoning === "string" ? delta.reasoning : "");
-        const text = content || reasoning;
-        if (text.length) yield text;
+        if (reasoning) yield { kind: "reasoning", text: reasoning };
+        if (content) yield { kind: "content", text: content };
       }
       if (done) break;
       if (pending.length > 262144) throw new Error("Przekroczono limit pojedynczego zdarzenia SSE");
