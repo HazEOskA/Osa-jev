@@ -39,7 +39,7 @@ async function main() {
         if (d.error) throw Error("SSE_ERROR");
         if (d.osa_receipt) receipt = d.osa_receipt;
         const delta = d.choices?.[0]?.delta || {};
-        const piece = (typeof delta.content === "string" ? delta.content : "") || (typeof delta.reasoning_content === "string" ? delta.reasoning_content : "") || (typeof delta.reasoning === "string" ? delta.reasoning : "");
+        const piece = typeof delta.content === "string" ? delta.content : "";
         if (piece) answer += piece;
         if (piece && piece.trim()) content = true;
         const u = d.usage;
