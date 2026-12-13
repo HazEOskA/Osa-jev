@@ -28,11 +28,12 @@ export function Composer({
   },[draft]);
 
   const addFiles=async(files:FileList|File[])=>{
+    let next=draft;
     for(const file of Array.from(files)){
       const id=crypto.randomUUID();
       if(file.type.startsWith('text/')||/\.(txt|md|json|csv|log)$/i.test(file.name)){
         const text=await file.text();
-        setDraft(d=>d+(d?'\n\n':'')+`--- plik: ${file.name} ---\n${text}\n--- koniec pliku ---`);
+        next=next+(next?'\n\n':'')+`--- plik: ${file.name} ---\n${text}\n--- koniec pliku ---`;
         setAttachments(as=>[...as,{id,name:file.name,size:file.size,mimeType:file.type,status:'ready'}]);
       }else if(file.type.startsWith('image/')){
         const data=await new Promise<string>(res=>{
@@ -40,12 +41,13 @@ export function Composer({
           r.onload=()=>res(String(r.result));
           r.readAsDataURL(file);
         });
-        setDraft(d=>d+(d?'\n\n':'')+`[obraz: ${file.name}] ${data.slice(0,80)}... (obraz wklejony)`);
+        next=next+(next?'\n\n':'')+`[obraz: ${file.name}] ${data.slice(0,80)}... (obraz wklejony)`;
         setAttachments(as=>[...as,{id,name:file.name,size:file.size,mimeType:file.type,status:'ready'}]);
       }else{
         setNotice(`Typ pliku ${file.type||'nieznany'} nie jest jeszcze w pełni obsługiwany. Dodaj .txt/.md/.json lub obraz.`);
       }
     }
+    setDraft(next);
   };
 
   const submit=async()=>{
