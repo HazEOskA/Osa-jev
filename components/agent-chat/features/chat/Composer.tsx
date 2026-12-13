@@ -36,12 +36,7 @@ export function Composer({
         next=next+(next?'\n\n':'')+`--- plik: ${file.name} ---\n${text}\n--- koniec pliku ---`;
         setAttachments(as=>[...as,{id,name:file.name,size:file.size,mimeType:file.type,status:'ready'}]);
       }else if(file.type.startsWith('image/')){
-        const data=await new Promise<string>(res=>{
-          const r=new FileReader();
-          r.onload=()=>res(String(r.result));
-          r.readAsDataURL(file);
-        });
-        next=next+(next?'\n\n':'')+`[obraz: ${file.name}] ${data.slice(0,80)}... (obraz wklejony)`;
+        next=next+(next?'\n\n':'')+`[obraz: ${file.name}]`;
         setAttachments(as=>[...as,{id,name:file.name,size:file.size,mimeType:file.type,status:'ready'}]);
       }else{
         setNotice(`Typ pliku ${file.type||'nieznany'} nie jest jeszcze w pełni obsługiwany. Dodaj .txt/.md/.json lub obraz.`);
@@ -53,11 +48,13 @@ export function Composer({
   const submit=async()=>{
     const content=draft;
     const files=attachments;
+    setDraft('');
+    setAttachments([]);
+    textarea.current?.focus();
     const accepted=await onSend(content,files);
-    if(accepted){
-      setDraft('');
-      setAttachments([]);
-      textarea.current?.focus();
+    if(!accepted){
+      setDraft(content);
+      setAttachments(files);
     }
   };
 
