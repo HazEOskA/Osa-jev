@@ -38,17 +38,22 @@ async function main() {
         const d = JSON.parse(data);
         if (d.error) throw Error("SSE_ERROR");
         if (d.osa_receipt) receipt = d.osa_receipt;
-        const delta=d.choices?.[0]?.delta?.content; if(typeof delta==="string")answer+=delta;
-        if (d.choices?.some(c => typeof c.delta?.content === "string" && c.delta.content.trim())) content = true;
+        const delta = d.choices?.[0]?.delta || {};
+        const piece = (typeof delta.content === "string" ? delta.content : "") || (typeof delta.reasoning_content === "string" ? delta.reasoning_content : "") || (typeof delta.reasoning === "string" ? delta.reasoning : "");
+        if (piece) answer += piece;
+        if (piece && piece.trim()) content = true;
         const u = d.usage;
         if (Number.isFinite(u?.total_tokens)) tokens = u.total_tokens;
         else if (Number.isFinite(u?.prompt_tokens) && Number.isFinite(u?.completion_tokens)) tokens = u.prompt_tokens + u.completion_tokens;
       } catch (e) { if (e.message === "SSE_ERROR") throw e; }
     }
     if (!content || !done || !(tokens > 0)) throw Error("LIVE_E2E_SSE_CHECK_FAILED content=" + content + " done=" + done + " usage=" + (tokens > 0));
-    const digest = require("node:crypto").createHash("sha256").update(answer,"utf8").digest("hex");
-    if (!receipt || receipt.status !== "completed" || receipt.execution_id !== response.headers.get("X-OSA-Execution") || receipt.output_digest !== digest || receipt.apr_status !== "UNKNOWN" || !receipt.authority?.status || !receipt.steps?.length || receipt.components?.Runtime !== "completed") throw Error("LIVE_E2E_RECEIPT_CHECK_FAILED");
-    console.log("LIVE_EXECUTION_PANEL_PASS",JSON.stringify({execution_id:receipt.execution_id,steps:receipt.steps.length,authority:receipt.authority.status,route:receipt.route.source,integrity:true,apr:receipt.apr_status}));
+    const digest = require("node:crypto").createHash("sha256").update(answer, "utf8").digest("hex");
+    if (!receipt || receipt.status !== "completed" || receipt.execution_id !== response.headers.get("X-OSA-Execution") || receipt.output_digest !== digest || receipt.apr_status !== "UNKNOWN" || !receipt.authority?.status || !receipt.steps?.length || receipt.components?.Runtime !== "completed") {
+      console.error("LIVE_E2E_RECEIPT_DEBUG", JSON.stringify({ receiptStatus: receipt?.status, digestMatch: receipt?.output_digest === digest, runtime: receipt?.components?.Runtime, answerLen: answer.length, expectedDigest: digest, gotDigest: receipt?.output_digest }));
+      throw Error("LIVE_E2E_RECEIPT_CHECK_FAILED");
+    }
+    console.log("LIVE_EXECUTION_PANEL_PASS", JSON.stringify({ execution_id: receipt.execution_id, steps: receipt.steps.length, authority: receipt.authority.status, route: receipt.route.source, integrity: true, apr: receipt.apr_status }));
     console.log("LIVE_E2E_PASS", JSON.stringify({ provider: response.headers.get("X-OSA-Provider"), model: response.headers.get("X-OSA-Model"), route: response.headers.get("X-OSA-Routing"), content, done, tokens }));
   } finally { fs.rmSync(target, { force: true }); }
 }
