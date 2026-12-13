@@ -2,7 +2,7 @@ import type {ChatAPI} from '../api';
 import {loadHistory,storeConversation,removeConversation} from '../history-store.ts';
 import type {Conversation,Execution,Message,ProofRecord,SendRequest,SendResult,StreamEvent,SystemStatus} from '../../types';
 import sse from '../glm-sse.cjs';
-const {readGlmSse}:{readGlmSse:(body:ReadableStream<Uint8Array>,signal:AbortSignal,onMetadata?:(event:{osa_trace?:unknown;osa_receipt?:unknown;model?:unknown;usage?:{prompt_tokens?:unknown;completion_tokens?:unknown}})=>void)=>AsyncIterable<string>}=sse;
+const {readGlmSse}:{readGlmSse:(body:ReadableStream<Uint8Array>,signal:AbortSignal,onMetadata?:(event:{osa_trace?:unknown;osa_receipt?:unknown;model?:unknown;usage?:{prompt_tokens?:unknown;completion_tokens?:unknown}})=>void)=>AsyncIterable<{kind:'content'|'reasoning';text:string}>}=sse;
 type ServerReceipt={version:string;execution_id:string;created_at:string;timestamp:string;status:Execution['status'];steps:Execution['steps'];components:Execution['components'];output_digest:string|null;apr_status:string};
 function receiptOf(value:unknown):ServerReceipt|undefined{
  if(!value||typeof value!=='object')return;
@@ -55,8 +55,8 @@ export class CockpitAdapter implements ChatAPI {
      routing: response.headers.get('X-OSA-Routing') ?? 'manual',
      fallback: response.headers.get('X-OSA-Fallback') === 'true',
     };
-    let answer='';let progress:ServerReceipt|undefined;
-    for await(const delta of readGlmSse(response.body,controller.signal,event=>{
+    let answer='',reasoning='';let progress:ServerReceipt|undefined;
+    for await(const piece of readGlmSse(response.body,controller.signal,event=>{
      if(event.osa_trace){const p=receiptOf(event.osa_trace);if(p?.execution_id===serverId)progress=p;}
      if(event.osa_receipt){const p=receiptOf(event.osa_receipt);if(p?.execution_id===serverId)serverReceipt=p;}
      if(typeof event.model==='string' && event.model) generation.model=event.model;
@@ -65,7 +65,8 @@ export class CockpitAdapter implements ChatAPI {
      if(typeof completion==='number' && Number.isSafeInteger(completion) && completion>=0) generation.completionTokens=completion;
     })){
      if(progress){const snapshot=asExecution(progress,c.id);yield {type:'execution',execution:{...snapshot,id:result.execution.id}};progress=undefined;}
-     answer+=delta;result.assistant.content=answer;yield {type:'delta',text:delta};
+     if(piece.kind==='reasoning'){reasoning+=piece.text;result.assistant.reasoning=reasoning;yield {type:'reasoning',text:piece.text};}
+     else{answer+=piece.text;result.assistant.content=answer;yield {type:'delta',text:piece.text};}
     }
     if(!answer.trim())throw Error('GLM_EMPTY_RESPONSE');
     const verifyStarted=Date.now();
@@ -73,7 +74,7 @@ export class CockpitAdapter implements ChatAPI {
     const execution=asExecution(serverReceipt,c.id);execution.components.Verifier='verified';
     execution.steps=[...execution.steps,{id:'client-integrity',name:'Zgodność treści z SHA-256 receipt (bez podpisu APR)',status:'verified',timestamp:new Date().toISOString(),durationMs:Date.now()-verifyStarted}];
     const proof=asProof(serverReceipt);
-    const message={...result.assistant,content:answer,generation,status:'completed' as const,executionId:execution.id,proofId:proof.id,execution,proof};Object.assign(result.assistant,message);this.executions.set(execution.id,execution);this.proofs.set(proof.id,proof);await storeConversation(c);
+    const message={...result.assistant,content:answer,reasoning,generation,status:'completed' as const,executionId:execution.id,proofId:proof.id,execution,proof};Object.assign(result.assistant,message);this.executions.set(execution.id,execution);this.proofs.set(proof.id,proof);await storeConversation(c);
     yield {type:'complete',message,execution,proof};
     return;
    }
