@@ -22,11 +22,14 @@ async function* readGlmSse(body, signal, onMetadata = () => {}) {
         try { event = JSON.parse(data); } catch { throw new Error("Nieprawidłowy format zdarzenia SSE"); }
         if (event.error) throw new Error("Błąd dostawcy GLM w strumieniu SSE");
         onMetadata(event);
-        const content = event.choices?.[0]?.delta?.content;
-        if (typeof content === "string" && content.length) yield content;
+        const delta = event.choices?.[0]?.delta || {};
+        const content = typeof delta.content === "string" ? delta.content : "";
+        const reasoning = typeof delta.reasoning_content === "string" ? delta.reasoning_content : (typeof delta.reasoning === "string" ? delta.reasoning : "");
+        const text = content || reasoning;
+        if (text.length) yield text;
       }
       if (done) break;
-      if (pending.length > 131072) throw new Error("Przekroczono limit pojedynczego zdarzenia SSE");
+      if (pending.length > 262144) throw new Error("Przekroczono limit pojedynczego zdarzenia SSE");
     }
     if (!complete) throw new Error("Niekompletny strumień GLM: brak [DONE]");
   } finally {
