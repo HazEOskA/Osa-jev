@@ -38,10 +38,11 @@ export function useChat(api:ChatAPI){
    result=await api.sendMessage(request);const current=result;
    setConversations(cs=>cs.map(c=>c.id===conversationId?{...c,title:c.messages.length?c.title:content.slice(0,46)||'Załącznik',updatedAt:current.user.createdAt,messages:[...c.messages,current.user,current.assistant]}:c));
    setExecutions(es=>({...es,[current.execution.id]:current.execution}));
-   let buffer='';
+   let buffer='',reasoningBuffer='';
    for await(const event of api.streamMessage(current,request,controller.signal)){
     if(!mounted.current)break;
     if(event.type==='delta'){buffer+=event.text;patchMessage(conversationId,current.assistant.id,{content:buffer});}
+    else if(event.type==='reasoning'){reasoningBuffer+=event.text;patchMessage(conversationId,current.assistant.id,{reasoning:reasoningBuffer});}
     else if(event.type==='execution')setExecutions(es=>({...es,[event.execution.id]:event.execution}));
     else if(event.type==='complete'){patchMessage(conversationId,current.assistant.id,event.message);setExecutions(es=>({...es,[event.execution.id]:event.execution}));if(event.proof)setProofs(ps=>({...ps,[event.proof!.id]:event.proof!}));}
     else{patchMessage(conversationId,current.assistant.id,event.message??{status:event.code==='interrupted'?'interrupted':'error',error:event.code,errorDetail:event.detail});setExecutions(es=>({...es,[event.execution.id]:event.execution}));if(event.proof)setProofs(ps=>({...ps,[event.proof!.id]:event.proof!}));}
