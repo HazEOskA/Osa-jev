@@ -2,7 +2,7 @@ import type {ChatAPI} from '../api';
 import {loadHistory,storeConversation,removeConversation} from '../history-store.ts';
 import type {Conversation,Execution,Message,ProofRecord,SendRequest,SendResult,StreamEvent,SystemStatus} from '../../types';
 import sse from '../glm-sse.cjs';
-const {readGlmSse}:{readGlmSse:(body:ReadableStream<Uint8Array>,signal:AbortSignal,onMetadata?:(event:{osa_trace?:unknown;osa_receipt?:unknown;model?:unknown;usage?:{prompt_tokens?:unknown;completion_tokens?:unknown}})=>void)=>AsyncIterable<{kind:'content'|'reasoning';text:string}>}=sse;
+const {readGlmSse}=sse as {readGlmSse:(body:ReadableStream<Uint8Array>,signal:AbortSignal,onMetadata?:(event:any)=>void)=>AsyncIterable<{kind:string;text:string}>};
 type ServerReceipt={version:string;execution_id:string;created_at:string;timestamp:string;status:Execution['status'];steps:Execution['steps'];components:Execution['components'];output_digest:string|null;apr_status:string};
 function receiptOf(value:unknown):ServerReceipt|undefined{
  if(!value||typeof value!=='object')return;
