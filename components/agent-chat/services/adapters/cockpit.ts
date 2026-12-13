@@ -33,14 +33,14 @@ export class CockpitAdapter implements ChatAPI {
  async renameConversation(id:string,title:string){await this.hydrate();const c=this.conversations.get(id);if(!c)throw Error('Brak rozmowy');c.title=title.trim()||'Nowa rozmowa';c.updatedAt=new Date().toISOString();await storeConversation(c);}
  async deleteConversation(id:string){await this.hydrate();await removeConversation(id);this.conversations.delete(id);}
  async sendMessage(r:SendRequest):Promise<SendResult>{
-  if(r.attachments.length)throw Error('Przesyłanie załączników nie jest jeszcze dostępne.');
   const c=await this.getConversation(r.conversationId),now=new Date().toISOString(),id=crypto.randomUUID();
   const execution:Execution={id,conversationId:c.id,status:'running',createdAt:now,steps:[],components:{Hermes:'unknown',Jeverson:'pending',Runtime:'running',APR:'unknown',Monitoring:'unknown'}};
   this.executions.set(id,execution);
-  return {user:{id:crypto.randomUUID(),conversationId:c.id,role:'user',content:r.content,createdAt:now,status:'completed'},assistant:{id:crypto.randomUUID(),conversationId:c.id,role:'assistant',content:'',createdAt:now,status:'streaming',executionId:id},execution};
+  const userContent=r.content.trim()||(r.attachments.length?`[załączniki: ${r.attachments.map(a=>a.name).join(', ')}]`:'');
+  return {user:{id:crypto.randomUUID(),conversationId:c.id,role:'user',content:userContent,createdAt:now,status:'completed',attachments:r.attachments},assistant:{id:crypto.randomUUID(),conversationId:c.id,role:'assistant',content:'',createdAt:now,status:'streaming',executionId:id},execution};
  }
  async *streamMessage(result:SendResult,r:SendRequest,signal:AbortSignal):AsyncIterable<StreamEvent>{
-  const c=this.conversations.get(r.conversationId);if(!c)throw Error('Brak rozmowy');c.messages.push(result.user,result.assistant);c.updatedAt=result.user.createdAt;if(c.messages.length===2)c.title=r.content.slice(0,46);await storeConversation(c);
+  const c=this.conversations.get(r.conversationId);if(!c)throw Error('Brak rozmowy');c.messages.push(result.user,result.assistant);c.updatedAt=result.user.createdAt;if(c.messages.length===2)c.title=r.content.slice(0,46)||'Załącznik';await storeConversation(c);
   let serverReceipt:ServerReceipt|undefined;let serverId:string|null=null;
   const controller=new AbortController();const cancel=()=>controller.abort();signal.addEventListener('abort',cancel,{once:true});if(signal.aborted)cancel();const timer=setTimeout(cancel,95000);
   try{
