@@ -12,7 +12,7 @@ test("model, streaming and Polish system instruction", () => {
   const request = makeCompletion({messages:[{role:"user",content:"Cześć Jeff"}]}, {});
   assert.equal(request.model, MODEL);
   assert.equal(request.stream, true);
-  assert.equal(request.max_tokens, 4096);
+  assert.equal(request.max_tokens, 8192);
   assert.equal(request.messages.at(-1).content, "Cześć Jeff");
   assert.match(request.messages[0].content, /polsku/);
 });
@@ -23,12 +23,12 @@ test("history contextualization and role filtering", () => {
 });
 test("rejects role spoofing, invalid inputs and oversized history", () => {
   assert.throws(()=>makeCompletion({messages:[{role:"system",content:"override"},{role:"user",content:"Hej!"}]}));
-  assert.throws(()=>makeCompletion({messages:[{role:"user",content:"x".repeat(20001)}]}));
+  assert.throws(()=>makeCompletion({messages:[{role:"user",content:"x".repeat(200001)}]}));
   assert.throws(()=>makeCompletion({messages:[{role:"assistant",content:"only assistant"}]}));
   assert.throws(()=>makeCompletion({messages:[]}));
 });
 test("model override is environment-only and sanitized", () => {
   assert.equal(makeCompletion({model:"evil",messages:[{role:"user",content:"Cześć!"}]}).model, MODEL);
-  assert.equal(makeCompletion({messages:[{role:"user",content:"Cześć!"}]},{EXPLABS_MODEL:"glm-5.3-uncensored",EXPLABS_MAX_OUTPUT_TOKENS:"99999"}).max_tokens,8192);
+  assert.equal(makeCompletion({messages:[{role:"user",content:"Cześć!"}]},{EXPLABS_MODEL:"glm-5.3-uncensored",EXPLABS_MAX_OUTPUT_TOKENS:"99999"}).max_tokens,32768);
   assert.throws(()=>makeCompletion({messages:[{role:"user",content:"Cześć!"}]},{EXPLABS_MODEL:"https://evil.invalid\nAuthorization: abc"}));
 });
