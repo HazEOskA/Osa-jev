@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
   if (!bearer && !cookieSession) {
     return Response.json({ error: "Odmowa dostępu do czatu." }, { status: 401, headers })
   }
-  if (Number(request.headers.get("content-length") || 0) > 300_000) {
+  if (Number(request.headers.get("content-length") || 0) > 2_000_000) {
     return Response.json({ error: "Żądanie jest zbyt duże." }, { status: 413, headers })
   }
   let completion: Completion
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
   let candidates: Candidate[]
   try {
     const raw = await request.text()
-    if (raw.length > 300_000) return Response.json({ error: "Żądanie jest zbyt duże." }, { status: 413, headers })
+    if (raw.length > 2_000_000) return Response.json({ error: "Żądanie jest zbyt duże." }, { status: 413, headers })
     const payload = JSON.parse(raw)
     automatic = payload?.selection === "auto"
     completion = core.makeCompletion(payload)
@@ -54,8 +54,8 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: err instanceof Error && err instanceof SyntaxError ? "Nieprawidłowy JSON." : err instanceof Error ? err.message : "Błędne dane." }, { status: 400, headers })
   }
   const estimatedInput = estimateInput(completion.messages)
-  if (estimatedInput + completion.max_tokens > 16_384) {
-    return Response.json({ error: "Szacowany koszt historii i odpowiedzi przekracza budżet 16 384 tokenów. Skróć historię rozmowy." }, { status: 413, headers })
+  if (estimatedInput + completion.max_tokens > 200_000) {
+    return Response.json({ error: "Szacowany koszt historii i odpowiedzi przekracza budżet 200 000 tokenów. Skróć historię rozmowy." }, { status: 413, headers })
   }
   const signal = AbortSignal.any([request.signal, AbortSignal.timeout(80_000)])
   const trace = createTrace(completion, started)
