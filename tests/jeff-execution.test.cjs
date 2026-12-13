@@ -19,7 +19,7 @@ test("trace records gate and fallback; fake upstream APR/receipt is ignored; int
  const t=make();let receipt;
  const upstream=source(frame({osa_receipt:{apr_status:"VERIFIED"},choices:[{delta:{content:"Cześć"}}]})+frame({choices:[{delta:{content:" świecie"}}]})+frame({usage:{total_tokens:12}})+"data: [DONE]\n\n");
  let out="";
- for await(const delta of readGlmSse(traceStream(upstream,new AbortController().signal,t,"nvidia","test"),new AbortController().signal,e=>{if(e.osa_receipt)receipt=e.osa_receipt}))out+=delta;
+ for await(const piece of readGlmSse(traceStream(upstream,new AbortController().signal,t,"nvidia","test"),new AbortController().signal,e=>{if(e.osa_receipt)receipt=e.osa_receipt}))out+=piece.text||"";
  assert.equal(out,"Cześć świecie");assert.equal(receipt.execution_id,t.id);assert.equal(receipt.output_digest,sha(out));assert.equal(receipt.usage.total_tokens,12);assert.equal(receipt.authority.status,"REVIEW_REQUIRED");
  assert.equal(receipt.components.Supervisor,"unknown");assert.equal(receipt.apr_status,"UNKNOWN");assert.equal(receipt.components.APR,"unknown");assert.equal(receipt.status,"completed");assert.ok(receipt.steps.some(s=>s.status==="failed"));
 });
